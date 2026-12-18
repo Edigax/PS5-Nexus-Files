@@ -1,0 +1,103 @@
+name: Release PS5 Nexus Files
+
+on:
+  push:
+    tags:
+      - 'ps5-nexus-files-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-files-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  build-and-release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PS5 build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 llvm-18 cmake ninja-build make python3 \
+            curl unzip xz-utils bzip2 binutils patchelf ca-certificates
+          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++
+          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
+          sudo ln -sf /usr/bin/llvm-ar-18 /usr/local/bin/llvm-ar
+          sudo ln -sf /usr/bin/llvm-nm-18 /usr/local/bin/llvm-nm
+          sudo ln -sf /usr/bin/llvm-objcopy-18 /usr/local/bin/llvm-objcopy
+          sudo ln -sf /usr/bin/llvm-ranlib-18 /usr/local/bin/llvm-ranlib
+          sudo ln -sf /usr/bin/llvm-strip-18 /usr/local/bin/llvm-strip
+          sudo ln -sf /usr/bin/llvm-config-18 /usr/local/bin/llvm-config
+
+      - name: Add FreeBSD Rust target for NTFS support
+        run: rustup target add x86_64-unknown-freebsd
+
+      - name: Download & unpack PS5 Payload SDK v0.50
+        run: |
+          curl -fsSL -o /tmp/ps5-payload-sdk.zip \
+            "https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip"
+          sudo mkdir -p /opt/ps5-sdk-raw
+          sudo unzip -q /tmp/ps5-payload-sdk.zip -d /opt/ps5-sdk-raw
+          SDK_DIR=$(find /opt/ps5-sdk-raw -maxdepth 3 -name prospero.mk -printf '%h\n' | head -n 1)
+          SDK_ROOT=$(dirname "$SDK_DIR")
+          test -f "$SDK_ROOT/toolchain/prospero.mk"
+          echo "PS5_PAYLOAD_SDK=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/bin" >> "$GITHUB_PATH"
+
+      - name: Build static libcurl 8.23.0 + mbedTLS 3.6.8 for PS5
+        run: |
+          curl -fsSL -o /tmp/curl-8.23.0.tar.xz \
+            "https://curl.se/download/curl-8.23.0.tar.xz"
+          curl -fsSL -o /tmp/mbedtls-3.6.8.tar.bz2 \
+            "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2"
+          bash scripts/build_net_curl.sh ps5 /tmp/curl-8.23.0.tar.xz /tmp/bfpilot-curl-ps5 --tls /tmp/mbedtls-3.6.8.tar.bz2
+
+      - name: Build release ELF (FTP/WebDAV/HTTPS + NTFS)
+        run: |
+          make -j"$(nproc)" release \
+            BFPILOT_NET_CURL_PREFIX=/tmp/bfpilot-curl-ps5/install \
+            BFPILOT_NTFS_IMAGE=1
+
+      - name: Publish official release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/#define BUILD_VERSION / {print $2}' src/version.h | sed 's/^v//' | tr -d '\r')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid BUILD_VERSION: $VERSION"; exit 1; }
+          TAG="ps5-nexus-files-v${VERSION}"
+          ELF="ps5-nexus-files-v${VERSION}.elf"
+          cp bfpilot.elf "$ELF"
+          test -s "$ELF"
+          sha256sum "$ELF" > sha256sums.txt
+          cat <<EOF > release_notes.md
+          > **Testing Disclaimer:** Please test carefully on your target firmware before relying on this build. Running jailbreak payloads on PS5 interacts with low-level kernel and system services and may cause system instability or unexpected reboots.
+
+          PS5 Nexus Files \`v${VERSION}\` — Lightweight PS5 web file manager, archive extractor (ZIP/RAR/7z), SMB/FTP/WebDAV network client, NTFS reader, and direct PKG installer (\`NEXF00001\`, HTTP port \`5905\`).
+          EOF
+          for old_tag in $(gh release list --limit 50 --json tagName -q '.[].tagName'); do
+            if [ "$old_tag" != "$TAG" ]; then
+              gh release delete "$old_tag" --yes --cleanup-tag || true
+            fi
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ELF" sha256sums.txt --clobber
+            gh release edit "$TAG" --prerelease=false --title "$TAG" --notes-file release_notes.md
+          else
+            gh release create "$TAG" "$ELF" sha256sums.txt \
+              --target "$GITHUB_SHA" --title "$TAG" --notes-file release_notes.md
+          fi

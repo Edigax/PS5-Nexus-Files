@@ -1,0 +1,25 @@
+#ifndef BFPILOT_STAGING_H
+#define BFPILOT_STAGING_H
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* parent must exist. Select a private stage on the same filesystem, outside
+ * homebrew game directories. The caller creates the leaf exclusively. */
+int bfpilot_stage_path(const char *parent, const char *kind, char *out, size_t size);
+int bfpilot_stage_path_avoiding(const char *parent, const char *kind,
+                               const char *source, char *out, size_t size);
+/* Owner PID encoded in a stage name of this kind, or -1 if it is not one. */
+long bfpilot_stage_owner(const char *name, const char *kind);
+int bfpilot_stage_process_alive(long pid);
+/* Remove stages of kind directly under base whose creating process has exited.
+ * Entries of a live process, other kinds, links and other devices are kept. */
+int bfpilot_stage_sweep_base(const char *base, const char *kind,
+                             int (*remove)(const char *path),
+                             int (*alive)(long pid));
+/* Both sweeps return a removal count or negative errno on interrupted cleanup. */
+int bfpilot_stage_sweep(const char *kind, int (*remove)(const char *path));
+#ifdef __cplusplus
+}
+#endif
+#endif
