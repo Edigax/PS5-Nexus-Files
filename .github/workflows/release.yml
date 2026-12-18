@@ -27,21 +27,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install PS5 build prerequisites
+      - name: Install PS5 build prerequisites & LLVM 23.1.4
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 lld-18 llvm-18 cmake ninja-build make python3 \
-            curl unzip xz-utils bzip2 binutils patchelf ca-certificates
-          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++
-          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
-          sudo ln -sf /usr/bin/llvm-ar-18 /usr/local/bin/llvm-ar
-          sudo ln -sf /usr/bin/llvm-nm-18 /usr/local/bin/llvm-nm
-          sudo ln -sf /usr/bin/llvm-objcopy-18 /usr/local/bin/llvm-objcopy
-          sudo ln -sf /usr/bin/llvm-ranlib-18 /usr/local/bin/llvm-ranlib
-          sudo ln -sf /usr/bin/llvm-strip-18 /usr/local/bin/llvm-strip
-          sudo ln -sf /usr/bin/llvm-config-18 /usr/local/bin/llvm-config
+            cmake ninja-build make python3 curl unzip xz-utils bzip2 binutils patchelf ca-certificates
+          curl -fsSL -o /tmp/llvm.tar.xz \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/LLVM-23.1.4-Linux-X64.tar.xz"
+          sudo mkdir -p /opt/llvm-23
+          sudo tar -xJf /tmp/llvm.tar.xz -C /opt/llvm-23 --strip-components=1
+          rm -f /tmp/llvm.tar.xz
+          echo "LLVM_BINDIR=/opt/llvm-23/bin" >> "$GITHUB_ENV"
+          echo "LLVM_CONFIG=/opt/llvm-23/bin/llvm-config" >> "$GITHUB_ENV"
+          echo "/opt/llvm-23/bin" >> "$GITHUB_PATH"
 
       - name: Add FreeBSD Rust target for NTFS support
         run: rustup target add x86_64-unknown-freebsd
