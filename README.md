@@ -20,11 +20,6 @@
   <img src="./.github/media/preview.png" width="760" alt="PS5 Nexus Files UI Preview" />
 </p>
 
-<p align="center">
-  <b>App Icon Preview</b><br>
-  <img src="./.github/media/icon-preview.png" width="680" alt="PS5 Nexus Files Icon Preview" />
-</p>
-
 ## Why PS5 Nexus Files?
 
 **PS5 Nexus Files** runs an HTTP web dashboard directly on your console (`http://<ps5-ip>:5905`) for browsing drives, managing archives, and installing packages from your TV, phone, or computer:
