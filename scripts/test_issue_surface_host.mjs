@@ -42,8 +42,8 @@ assert(html.includes('selectedEntries'), '#11 selection helper')
 const buildVersion = versionH.match(/#define BUILD_VERSION "([^"]+)"/)?.[1]
 assert(buildVersion && /^v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|dev)\.\d+)?$/.test(buildVersion), 'explicit build version')
 assert(makefile.includes('BUILD_VERSION ?= ' + buildVersion) &&
-       makefile.includes('VERSION_TAG := bfpilot-' + buildVersion) &&
-       versionH.includes('"bfpilot-' + buildVersion + '"'), 'header and build versions match exactly')
+       makefile.includes('VERSION_TAG := ps5-nexus-files-' + buildVersion) &&
+       versionH.includes('"ps5-nexus-files-' + buildVersion + '"'), 'header and build versions match exactly')
 assert(makefile.includes('--build-id=sha1') &&
        !makefile.includes('--build-id=uuid'),
        'release builds use a deterministic content-derived build ID')

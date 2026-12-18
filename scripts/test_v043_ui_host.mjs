@@ -115,8 +115,8 @@ assert(html.includes("el('context-actions').hidden = !hasSelection;") &&
 const buildVersion = version.match(/#define BUILD_VERSION "([^"]+)"/)?.[1]
 assert(buildVersion && /^v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|dev)\.\d+)?$/.test(buildVersion), 'explicit build version')
 assert(makefile.includes('BUILD_VERSION ?= ' + buildVersion) &&
-       makefile.includes('VERSION_TAG := bfpilot-' + buildVersion) &&
-       version.includes('"bfpilot-' + buildVersion + '"'), 'header and build versions match exactly')
+       makefile.includes('VERSION_TAG := ps5-nexus-files-' + buildVersion) &&
+       version.includes('"ps5-nexus-files-' + buildVersion + '"'), 'header and build versions match exactly')
 
 
 /* A long translation must not let the places strip scroll sideways. */
