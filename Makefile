@@ -1,452 +1,258 @@
-# BFpilot - reproducible PS5 payload builds.
-
-SHELL := bash
-
-ifeq ($(strip $(PS5_PAYLOAD_SDK)),)
-ifeq ($(filter ps5-diag ps5-smoke ps5-storage-audit ps5-archive-perf ps5-transfer-perf,$(MAKECMDGOALS)),)
-$(error PS5_PAYLOAD_SDK is required, e.g. export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk)
+ifneq ($(filter-out linux linux-deps clean,$(MAKECMDGOALS)),)
+  ifdef PS5_PAYLOAD_SDK
+    include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
+  else
+    $(error PS5_PAYLOAD_SDK is undefined)
+  endif
 endif
+ifeq ($(MAKECMDGOALS),)
+  ifdef PS5_PAYLOAD_SDK
+    include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
+  else
+    $(error PS5_PAYLOAD_SDK is undefined)
+  endif
+endif
+
+VERSION_TAG := v2.0.0
+TITLE_ID    := NEXF00001
+PYTHON      ?= python3
+CMAKE       ?= cmake
+STRIP       ?= $(PS5_PAYLOAD_SDK)/bin/prospero-strip
+PKG_CONFIG  ?= $(PS5_PAYLOAD_SDK)/bin/prospero-pkg-config
+HOST_CC     ?= cc
+HOST_STRIP  ?= strip
+HOST_PKG_CONFIG ?= pkg-config
+
+BIN        := ps5-nexus-files.elf
+LINUX_BIN  := ps5-nexus-files-linux
+PS5_DEBUG  := $(if $(filter debug,$(MAKECMDGOALS)),1,0)
+WFM_SETTINGS ?= $(if $(filter debug linux,$(MAKECMDGOALS)),1,0)
+PS5_BUILD_DIR := .build-ps5/$(if $(filter debug,$(MAKECMDGOALS)),debug,release)
+PS5_BUILD_BIN := $(PS5_BUILD_DIR)/settings-$(WFM_SETTINGS)/$(BIN)
+LINUX_BUILD_BIN := .build-linux/settings-$(WFM_SETTINGS)/$(notdir $(LINUX_BIN))
+COMMON_SRCS := src/main.c src/websrv.c src/filemgr.c src/file_response.c src/task.c src/upload.c src/download.c src/text.c src/list.c src/space.c src/fs_util.c src/json_util.c src/path_util.c src/asset.c src/mime.c src/notify.c src/pkg_installer.c src/pkg_info.c src/archive_extract.c src/archive_helper.c src/smb.c src/remote.c src/ntfs.c src/vfs.c src/transfer.c vendor/yxml/yxml.c
+COMMON_SRCS += src/settings.c
+PS5_SRCS    := $(COMMON_SRCS) src/app_installer.c src/browser_patch.c .build-fullscreen/hbc_patch.c
+HEADERS     := $(wildcard src/*.h)
+FULLSCREEN_HEAD := $(shell if test -f vendor/browser-fullscreen/.git; then git -C vendor/browser-fullscreen rev-parse --git-path HEAD; fi)
+FULLSCREEN_INPUTS := $(FULLSCREEN_HEAD) $(wildcard vendor/browser-fullscreen/src/*.[ch])
+SMB2_HEAD   := $(shell if test -f vendor/libsmb2/.git; then git -C vendor/libsmb2 rev-parse --git-path HEAD; fi)
+SMB2_INPUTS := $(SMB2_HEAD) $(wildcard vendor/libsmb2/CMakeLists.txt vendor/libsmb2/cmake/* vendor/libsmb2/lib/* vendor/libsmb2/include/*.h vendor/libsmb2/include/smb2/*)
+SMB2_CMAKE_FLAGS := -DBUILD_SHARED_LIBS=OFF -DENABLE_LIBKRB5=OFF -DENABLE_GSSAPI=OFF -DENABLE_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
+SMB2_CMAKE_FLAGS += -DENABLE_UTILS=OFF -DENABLE_LIBDCERPC=OFF
+SMB2_CFLAGS := -DWFM_SMB_CLIENT_ONLY
+SMB2_LINUX_LIB := .build-smb2/linux/build/lib/libsmb2.a
+SMB2_PS5_LIB := .build-smb2/ps5/build/lib/libsmb2.a
+CURL_HEAD := $(shell git -C vendor/curl rev-parse --git-path HEAD 2>/dev/null)
+CURL_INPUTS := $(CURL_HEAD) $(wildcard vendor/curl/CMakeLists.txt vendor/curl/CMake/*.cmake vendor/curl/include/curl/*.h vendor/curl/lib/*.[ch] vendor/curl/lib/vauth/*.[ch])
+# WebDAV Digest uses the hash implementations already linked from libsmb2.
+CURL_INPUTS += vendor/libsmb2/lib/md5.h vendor/libsmb2/lib/sha.h
+CURL_CFLAGS := -ffunction-sections -fdata-sections -I$(CURDIR)/vendor
+CURL_CFLAGS += -DUSE_WFM_DIGEST -DCURL_HAVE_MD5 -DCURL_HAVE_SHA256 -DCURL_HAVE_SHA512_256
+CURL_LIB := .build-curl/ps5/lib/libcurl.a
+CURL_LINUX_LIB := .build-curl/linux/lib/libcurl.a
+CURL_FLAGS := -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_ENABLE_EXPORT_TARGET=OFF -DCURL_USE_PKGCONFIG=OFF -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_USE_LIBSSH=OFF -DCURL_USE_GSSAPI=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DUSE_NGHTTP2=OFF -DUSE_LIBIDN2=OFF -DCURL_DISABLE_LDAP=ON -DCURL_DISABLE_LDAPS=ON -DCURL_DISABLE_DICT=ON -DCURL_DISABLE_TELNET=ON -DCURL_DISABLE_TFTP=ON -DCURL_DISABLE_POP3=ON -DCURL_DISABLE_IMAP=ON -DCURL_DISABLE_SMTP=ON -DCURL_DISABLE_GOPHER=ON -DCURL_DISABLE_MQTT=ON -DCURL_DISABLE_RTSP=ON -DCURL_DISABLE_FILE=ON -DENABLE_THREADED_RESOLVER=OFF -DCMAKE_BUILD_TYPE=MinSizeRel
+CURL_FLAGS += -DCURL_DISABLE_IPFS=ON -DCURL_DISABLE_WEBSOCKETS=ON -DCURL_DISABLE_ALTSVC=ON -DCURL_DISABLE_HSTS=ON -DCURL_DISABLE_COOKIES=ON -DCURL_DISABLE_PROXY=ON
+CURL_FLAGS += -DCURL_DISABLE_MIME=ON -DCURL_DISABLE_FORM_API=ON -DCURL_DISABLE_NETRC=ON -DCURL_DISABLE_AWS=ON -DCURL_DISABLE_PROGRESS_METER=ON
+CURL_FLAGS += -DCURL_ENABLE_SSL=OFF -DCURL_USE_OPENSSL=OFF -DCURL_USE_MBEDTLS=OFF
+# Keep FTP, HTTP/WebDAV and Basic/Digest; omit unused APIs and connection features.
+CURL_FLAGS += -DCURL_DISABLE_BEARER_AUTH=ON -DCURL_DISABLE_KERBEROS_AUTH=ON -DCURL_DISABLE_NEGOTIATE_AUTH=ON -DCURL_DISABLE_DOH=ON -DCURL_DISABLE_GETOPTIONS=ON -DCURL_DISABLE_HEADERS_API=ON
+CURL_FLAGS += -DCURL_DISABLE_BINDLOCAL=ON -DCURL_DISABLE_SOCKETPAIR=ON -DCURL_DISABLE_SHUFFLE_DNS=ON -DENABLE_UNIX_SOCKETS=OFF
+# Verbose tracing is unused; curl's error buffer and our debug logs remain available.
+CURL_FLAGS += -DCURL_DISABLE_VERBOSE_STRINGS=ON -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DBUILD_EXAMPLES=OFF -DENABLE_CURL_MANUAL=OFF
+NTFS_HEAD := $(shell git -C vendor/ntfs-3g rev-parse --git-path HEAD 2>/dev/null)
+NTFS_INPUTS := $(NTFS_HEAD) $(wildcard vendor/ntfs-3g/configure.ac vendor/ntfs-3g/libntfs-3g/*.[ch] vendor/ntfs-3g/include/ntfs-3g/*.h)
+NTFS_FLAGS := --disable-shared --enable-static --disable-ntfs-3g --disable-ntfsprogs --disable-plugins --disable-crypto --disable-ldconfig
+NTFS_LIB := .build-ntfs/ps5/libntfs-3g/.libs/libntfs-3g.a
+NTFS_LINUX_LIB := .build-ntfs/linux/libntfs-3g/.libs/libntfs-3g.a
+ARCHIVE_LIB := .build-libarchive/ps5/libarchive/libarchive.a
+ARCHIVE_LINUX_LIB := .build-libarchive/linux/libarchive/libarchive.a
+ARCHIVE_HEAD := $(shell if test -f vendor/libarchive/.git; then git -C vendor/libarchive rev-parse --git-path HEAD; fi)
+JANSSON_LIB := .build-jansson/ps5/lib/libjansson.a
+JANSSON_LINUX_LIB := .build-jansson/linux/lib/libjansson.a
+JANSSON_HEAD := $(shell if test -f vendor/jansson/.git; then git -C vendor/jansson rev-parse --git-path HEAD; fi)
+ARCHIVE_DISABLED := OPENSSL MD LIBB2 LZ4 LZMA ZSTD ZLIB BZip2 LIBXML2 BSDXML EXPAT \
+                    PCREPOSIX PCRE2POSIX TAR CPIO CAT UNZIP XATTR ACL ICONV TEST INSTALL
+ARCHIVE_FLAGS := -DBUILD_SHARED_LIBS=OFF $(foreach opt,$(ARCHIVE_DISABLED),-DENABLE_$(opt)=OFF)
+JANSSON_FLAGS := -DJANSSON_BUILD_SHARED_LIBS=OFF -DJANSSON_EXAMPLES=OFF -DJANSSON_BUILD_DOCS=OFF \
+                 -DJANSSON_WITHOUT_TESTS=ON -DJANSSON_INSTALL=OFF -DUSE_DTOA=OFF
+FORMAT_FLAGS := -DCMAKE_BUILD_TYPE=MinSizeRel
+FORMAT_LINUX := -DCMAKE_C_COMPILER=$(HOST_CC) '-DCMAKE_C_FLAGS=-ffunction-sections -fdata-sections'
+FORMAT_PS5 := -DCMAKE_SYSTEM_NAME=FreeBSD -DCMAKE_C_COMPILER=$(CC) -DCMAKE_AR=$(AR) -DCMAKE_RANLIB=$(RANLIB) \
+              -DCMAKE_FIND_ROOT_PATH=$(PS5_SYSROOT) -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+              '-DCMAKE_C_FLAGS_MINSIZEREL=-Oz -DNDEBUG' \
+              '-DCMAKE_C_FLAGS=-flto=thin -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables'
+LINUX_SRCS  := $(COMMON_SRCS)
+BASE_ASSETS := $(filter-out %.dds,$(wildcard assets/*))
+ifeq ($(WFM_SETTINGS),0)
+BASE_ASSETS := $(filter-out assets/icon-settings.png,$(BASE_ASSETS))
+endif
+ifneq ($(filter linux,$(MAKECMDGOALS)),)
+ASSETS      := $(BASE_ASSETS)
 else
-include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
+ASSETS      := $(filter-out assets/icon0.png,$(BASE_ASSETS))
 endif
+GEN_SRCS    := $(patsubst assets/%,gen/%, $(ASSETS:=.c))
 
-HOST_UNAME := $(shell uname -s 2>/dev/null || echo unknown)
-HOST_IS_WINDOWS := 0
-ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(HOST_UNAME)))
-HOST_IS_WINDOWS := 1
-endif
+CFLAGS := -Oz -flto=thin -fno-asynchronous-unwind-tables -fno-unwind-tables -Wall -Werror -ffunction-sections -fdata-sections -Isrc -DVERSION_TAG=\"$(VERSION_TAG)\" -DTITLE_ID=\"$(TITLE_ID)\"
+# Use the headers matching our static libraries before the SDK's copies.
+VENDOR_CFLAGS := -Ivendor/libsmb2/include -Ivendor/curl/include -Ivendor/yxml -I.build-ntfs/source/include -DCURL_STATICLIB
+VENDOR_CFLAGS += -Ivendor/libarchive/libarchive -DLIBARCHIVE_STATIC
+CFLAGS += $(VENDOR_CFLAGS) -I.build-jansson/ps5/include `$(PKG_CONFIG) libmicrohttpd --cflags`
+CFLAGS += -DWFM_DEBUG=$(PS5_DEBUG) -DWFM_SETTINGS=$(WFM_SETTINGS)
+# Fullscreen release flags: fast native anchors only; live plan & safe scan omitted.
+CFLAGS += -DFULLSCREEN_LIVE_PLAN=0
+LDFLAGS := -Wl,--gc-sections
+LDADD  := `$(PKG_CONFIG) libmicrohttpd --libs`
+LDADD  += -lSceIpmi -lSceAppInstUtil -lSceUserService -lSceSystemService -lSceFsInternalForVsh
+LINUX_CFLAGS := -O2 -flto=auto -Wall -Werror -Isrc -DVERSION_TAG=\"$(VERSION_TAG)\" -DTITLE_ID=\"$(TITLE_ID)\"
+LINUX_CFLAGS += $(VENDOR_CFLAGS) -I.build-jansson/linux/include `$(HOST_PKG_CONFIG) libmicrohttpd --cflags`
+LINUX_CFLAGS += -DWFM_DEBUG=1 -DWFM_SETTINGS=$(WFM_SETTINGS)
+LINUX_LDADD := `$(HOST_PKG_CONFIG) libmicrohttpd --libs` -pthread -Wl,--gc-sections
 
-PS5_HOST ?= ps5
-PS5_PORT ?= 9021
-PYTHON ?= python3
-# Production HTTP listen port (file manager UI). Override only for local tests:
-#   mingw32-make bfpilot WEB_PORT=5910
-# Ship / daily use must stay 5905.
-WEB_PORT ?= 5905
+.PHONY: all debug linux deps linux-deps clean force-copy
+.SECONDARY: .build-smb2/linux/source.stamp .build-smb2/ps5/source.stamp
 
-VERSION_TAG := ps5-nexus-files-v1.0.0
-BUILD_VERSION ?= v1.0.0
+all: deps $(BIN)
 
-LLVM_CONFIG ?= $(if $(wildcard $(PS5_PAYLOAD_SDK)/bin/prospero-llvm-config),$(PS5_PAYLOAD_SDK)/bin/prospero-llvm-config,$(CURDIR)/build-tools/llvm-config)
-LLVM_BINDIR ?= $(shell "$(LLVM_CONFIG)" --bindir 2>/dev/null || dirname "$$(command -v clang 2>/dev/null || command -v clang.exe 2>/dev/null || command -v llvm-strip 2>/dev/null || command -v llvm-strip.exe 2>/dev/null || echo clang)" 2>/dev/null || echo .)
-export LLVM_BINDIR
-export LLVM_CONFIG
+debug: deps $(BIN)
 
-# FTP, WebDAV and HTTPS, also for the separate package helper.
-ifneq ($(strip $(BFPILOT_NET_CURL_PREFIX)),)
-NET_CURL_ROOT := $(subst \,/,$(BFPILOT_NET_CURL_PREFIX))
-NET_CURL_LIBRARY := $(NET_CURL_ROOT)/lib/libcurl.a
-empty :=
-space := $(empty) $(empty)
-NET_CURL_PREREQ := $(subst $(space),\$(space),$(NET_CURL_LIBRARY))
-NET_CURL_LINK := "$(NET_CURL_LIBRARY)"
-# A curl prefix built with --tls also holds mbedTLS; link it after libcurl.
-NET_TLS_LIBRARIES := $(wildcard $(NET_CURL_ROOT)/lib/libmbedtls.a $(NET_CURL_ROOT)/lib/libmbedx509.a $(NET_CURL_ROOT)/lib/libmbedcrypto.a)
-ifneq ($(NET_TLS_LIBRARIES),)
-NET_CURL_LINK += "$(NET_CURL_ROOT)/lib/libmbedtls.a" "$(NET_CURL_ROOT)/lib/libmbedx509.a" "$(NET_CURL_ROOT)/lib/libmbedcrypto.a"
-BFPILOT_HTTPS := 1
-endif
-endif
+linux: linux-deps $(LINUX_BIN)
 
-# NTFS disk images and USB drives. Needs Rust, so it is off by default.
-BFPILOT_NTFS_IMAGE ?= 0
-ifeq ($(BFPILOT_NTFS_IMAGE),1)
-CARGO ?= cargo
-NTFS_RUST_TARGET := x86_64-unknown-freebsd
-NTFS_TARGET_DIR := build/internal/slate-target
-NTFS_MANIFEST := src/ntfs_slate/Cargo.toml
-NTFS_LIBRARY := $(NTFS_TARGET_DIR)/$(NTFS_RUST_TARGET)/release/libbfpilot_slate_ro.a
-NTFS_INPUTS := $(NTFS_MANIFEST) src/ntfs_slate/Cargo.lock $(wildcard src/ntfs_slate/src/*.rs)
-NTFS_INPUTS += third_party/slate-ntfs/Cargo.toml $(wildcard third_party/slate-ntfs/src/*.rs third_party/slate-ntfs/src/*/*.rs)
-endif
+deps:
+	@$(PKG_CONFIG) --exists libmicrohttpd || ./install-libmicrohttpd.sh
 
-ifneq ($(strip $(PS5_PAYLOAD_SDK)),)
-TOOLCHAIN_STAMP := build/toolchain.json
-TOOLCHAIN_ID := $(shell $(PYTHON) scripts/build_toolchain.py --stamp $(TOOLCHAIN_STAMP) --sdk "$(PS5_PAYLOAD_SDK)" --llvm-bindir "$(LLVM_BINDIR)")
-ifeq ($(strip $(TOOLCHAIN_ID)),)
-$(error Could not identify the PS5 toolchain; check PS5_PAYLOAD_SDK and LLVM_BINDIR)
-endif
+linux-deps:
+	@$(HOST_PKG_CONFIG) --exists libmicrohttpd || \
+	  (echo "libmicrohttpd development package is required for make linux" >&2; exit 1)
 
-# These values enter the main payload through CFLAGS. Keep incremental builds
-# from retaining the previous candidate's advertised version or listen port.
-APP_BUILD_STAMP := build/app-config
-APP_BUILD_CONFIG := $(VERSION_TAG) $(BUILD_VERSION) $(WEB_PORT) $(NET_CURL_ROOT)$(if $(NTFS_LIBRARY), ntfs-image)
-ifneq ($(APP_BUILD_CONFIG),$(file <$(APP_BUILD_STAMP)))
-$(file >$(APP_BUILD_STAMP),$(APP_BUILD_CONFIG))
-endif
-endif
-
-BFPILOT_BIN := bfpilot.elf
-FULL_ARCHIVE_BIN := build/internal/bfpilot-full-archive.elf
-SMB_LIBRARY := build/internal/libsmb2.a
-SMB_INPUTS := $(wildcard third_party/libsmb2/lib/*.[ch] third_party/libsmb2/include/*.h third_party/libsmb2/include/smb2/*.h third_party/libsmb2/ps5/*.h) third_party/libsmb2/lib/Makefile.am
-FULL_ARCHIVE_INPUTS := $(shell find third_party/wfm-7zip-helper -path '*/_o_*' -prune -o -type f ! -name '*.elf' -print)
-PKG_WORKER_BIN := build/internal/bfpilot-pkg-worker.elf
-PKG_WORKER_OBJ := build/internal/pkg_worker_main.o build/internal/kernel_guard.o
-PKG_SOURCE_BIN := build/internal/bf-pkg-source.elf
-PKG_SOURCE_INPUTS := $(wildcard src/pkg_source*.[ch]) src/remote_io.c src/smb_queue.inc src/remote_io.h src/smb.c src/smb.h src/path_ops.c src/path_ops.h src/fs_at.c src/fs_at.h src/kernel_guard.c src/kernel_guard.h src/pkg_file.c src/pkg_file.h src/paths.h src/diag.h src/random_bytes.h
-ifneq ($(NET_CURL_ROOT),)
-PKG_SOURCE_INPUTS += src/net_io.c src/net_io.h src/net_records.c src/net_records.h
-PKG_SOURCE_INPUTS += third_party/yxml/yxml.c third_party/yxml/yxml.h $(NET_CURL_PREREQ)
-# The package source never uses HTTPS: it can link a curl prefix without TLS.
-PKG_SOURCE_CURL_ROOT := $(if $(strip $(BFPILOT_PKG_SOURCE_CURL_PREFIX)),$(subst \,/,$(BFPILOT_PKG_SOURCE_CURL_PREFIX)),$(NET_CURL_ROOT))
-PKG_SOURCE_INPUTS += $(subst $(space),\$(space),$(PKG_SOURCE_CURL_ROOT)/lib/libcurl.a)
-PKG_SOURCE_CURL_ARG := --curl-prefix "$(PKG_SOURCE_CURL_ROOT)"
-endif
-LEGACY_HELPER_BINS := bfpilot-launcher-installer.elf
-LEGACY_HELPER_BINS += bfpilot-archive-worker.elf bfpilot-pkg-installer.elf
-
-WEB_SRCS := src/lite_main.c
-WEB_SRCS += src/kernel_guard.c src/large_alloc.c src/packed_blob.c
-WEB_SRCS += src/boot_marker.c
-WEB_SRCS += src/diag.c
-WEB_SRCS += src/websrv_lite.c
-WEB_SRCS += src/asset.c
-WEB_SRCS += src/fs.c
-WEB_SRCS += src/mime.c
-WEB_SRCS += src/notify.c
-WEB_SRCS += src/search.c
-WEB_SRCS += src/transfer.c
-WEB_SRCS += src/archive_batch_codec.c src/archive_batch_store.c
-WEB_SRCS += src/archive_merge.c
-WEB_SRCS += src/text_format.c
-WEB_SRCS += src/payload_launch.c
-WEB_SRCS += src/tile_bootstrap.c
-WEB_SRCS += src/path_ops.c
-WEB_SRCS += src/tree_chmod.c
-WEB_SRCS += src/tree_walk.c
-WEB_SRCS += src/staging.c
-WEB_SRCS += src/fs_at.c
-WEB_SRCS += src/url_codec.c
-WEB_SRCS += src/full_archive_client.c
-WEB_SRCS += src/smb.c
-WEB_SRCS += src/remote_io.c
-WEB_SRCS += src/remote_walk.c
-WEB_SRCS += src/pkg_install.c
-WEB_SRCS += src/pkg_queue_store.c
-WEB_SRCS += src/pkg_file.c
-WEB_SRCS += src/pkg_remote.c
-WEB_SRCS += src/pkg_worker_client.c
-WEB_SRCS += src/pkg_source_client.c src/pkg_source_codec.c src/pkg_source_wire_io.c
-WEB_SRCS += src/appinst_direct.c
-# 0.5.0 extras: Payloads, Running, Packages, Storage, Settings.
-WEB_SRCS += src/platform_ps5.c src/json_lite.c src/extras_util.c src/extras_routes.c
-WEB_SRCS += src/processes.c src/payloads.c src/autoload.c src/version_compare.c
-WEB_SRCS += src/titles.c src/storage.c src/packages.c src/settings_system.c src/app_settings.c src/fullscreen.c
-ifeq ($(BFPILOT_HTTPS),1)
-WEB_SRCS += src/https_fetch.c src/github_dns.c src/payload_catalog.c
-endif
-ifneq ($(NET_CURL_ROOT),)
-WEB_SRCS += src/net_io.c src/net_records.c third_party/yxml/yxml.c
-endif
-
-ARCHIVE_WORKER_SRCS := src/archive_worker.cpp
-
-UNRAR_SRC_DIR := third_party/unrar-ps5/src
-LZMA_DIR := third_party/unrar-ps5/lzma2601
-LZMA_C_DIR := $(LZMA_DIR)/C
-LZMA_CPP_DIR := $(LZMA_DIR)/CPP
-SEVENZ_DIR := $(LZMA_CPP_DIR)/7zip
-MINIZ_DIR := third_party/miniz
-
-ARCHIVE_UNRAR_SRCS := \
-	$(UNRAR_SRC_DIR)/strlist.cpp $(UNRAR_SRC_DIR)/strfn.cpp $(UNRAR_SRC_DIR)/pathfn.cpp $(UNRAR_SRC_DIR)/smallfn.cpp \
-	$(UNRAR_SRC_DIR)/global.cpp $(UNRAR_SRC_DIR)/file.cpp $(UNRAR_SRC_DIR)/filefn.cpp $(UNRAR_SRC_DIR)/filcreat.cpp \
-	$(UNRAR_SRC_DIR)/archive.cpp $(UNRAR_SRC_DIR)/arcread.cpp $(UNRAR_SRC_DIR)/unicode.cpp $(UNRAR_SRC_DIR)/system.cpp \
-	$(UNRAR_SRC_DIR)/crypt.cpp $(UNRAR_SRC_DIR)/crc.cpp $(UNRAR_SRC_DIR)/rawread.cpp $(UNRAR_SRC_DIR)/encname.cpp \
-	$(UNRAR_SRC_DIR)/resource.cpp $(UNRAR_SRC_DIR)/match.cpp $(UNRAR_SRC_DIR)/timefn.cpp $(UNRAR_SRC_DIR)/rdwrfn.cpp \
-	$(UNRAR_SRC_DIR)/consio.cpp $(UNRAR_SRC_DIR)/options.cpp $(UNRAR_SRC_DIR)/errhnd.cpp $(UNRAR_SRC_DIR)/rarvm.cpp \
-	$(UNRAR_SRC_DIR)/secpassword.cpp $(UNRAR_SRC_DIR)/rijndael.cpp $(UNRAR_SRC_DIR)/getbits.cpp $(UNRAR_SRC_DIR)/sha1.cpp \
-	$(UNRAR_SRC_DIR)/sha256.cpp $(UNRAR_SRC_DIR)/blake2s.cpp $(UNRAR_SRC_DIR)/hash.cpp $(UNRAR_SRC_DIR)/extinfo.cpp \
-	$(UNRAR_SRC_DIR)/extract.cpp $(UNRAR_SRC_DIR)/volume.cpp $(UNRAR_SRC_DIR)/list.cpp $(UNRAR_SRC_DIR)/find.cpp \
-	$(UNRAR_SRC_DIR)/unpack.cpp $(UNRAR_SRC_DIR)/headers.cpp $(UNRAR_SRC_DIR)/threadpool.cpp $(UNRAR_SRC_DIR)/rs16.cpp \
-	$(UNRAR_SRC_DIR)/cmddata.cpp $(UNRAR_SRC_DIR)/ui.cpp $(UNRAR_SRC_DIR)/largepage.cpp \
-	$(UNRAR_SRC_DIR)/filestr.cpp $(UNRAR_SRC_DIR)/recvol.cpp $(UNRAR_SRC_DIR)/rs.cpp $(UNRAR_SRC_DIR)/scantree.cpp \
-	$(UNRAR_SRC_DIR)/qopen.cpp $(UNRAR_SRC_DIR)/ps5_7z.cpp
-
-ARCHIVE_SEVENZ_C_SRCS := \
-	$(LZMA_C_DIR)/7zCrc.c $(LZMA_C_DIR)/7zCrcOpt.c $(LZMA_C_DIR)/7zStream.c $(LZMA_C_DIR)/Aes.c \
-	$(LZMA_C_DIR)/Alloc.c $(LZMA_C_DIR)/Bcj2.c $(LZMA_C_DIR)/Bra.c $(LZMA_C_DIR)/Bra86.c \
-	$(LZMA_C_DIR)/BraIA64.c $(LZMA_C_DIR)/CpuArch.c $(LZMA_C_DIR)/Delta.c $(LZMA_C_DIR)/Lzma2Dec.c \
-	$(LZMA_C_DIR)/Lzma2DecMt.c $(LZMA_C_DIR)/LzmaDec.c $(LZMA_C_DIR)/MtCoder.c $(LZMA_C_DIR)/MtDec.c \
-	$(LZMA_C_DIR)/Sha256.c $(LZMA_C_DIR)/SwapBytes.c $(LZMA_C_DIR)/Threads.c \
-	$(UNRAR_SRC_DIR)/ps5_7z_stubs.c $(MINIZ_DIR)/miniz.c \
-	$(MINIZ_DIR)/miniz_tdef.c $(MINIZ_DIR)/miniz_tinfl.c
-
-ARCHIVE_SEVENZ_CPP_SRCS := \
-	$(LZMA_CPP_DIR)/Common/CRC.cpp $(LZMA_CPP_DIR)/Common/IntToString.cpp \
-	$(LZMA_CPP_DIR)/Common/MyWindows.cpp $(LZMA_CPP_DIR)/Common/MyString.cpp \
-	$(LZMA_CPP_DIR)/Common/MyVector.cpp $(LZMA_CPP_DIR)/Common/StringConvert.cpp \
-	$(LZMA_CPP_DIR)/Common/StringToInt.cpp $(LZMA_CPP_DIR)/Common/UTFConvert.cpp \
-	$(LZMA_CPP_DIR)/Windows/PropVariant.cpp $(LZMA_CPP_DIR)/Windows/System.cpp \
-	$(SEVENZ_DIR)/Common/CreateCoder.cpp $(SEVENZ_DIR)/Common/CWrappers.cpp \
-	$(SEVENZ_DIR)/Common/FilterCoder.cpp $(SEVENZ_DIR)/Common/LimitedStreams.cpp \
-	$(SEVENZ_DIR)/Common/MethodId.cpp $(SEVENZ_DIR)/Common/MethodProps.cpp \
-	$(SEVENZ_DIR)/Common/ProgressUtils.cpp $(SEVENZ_DIR)/Common/PropId.cpp \
-	$(SEVENZ_DIR)/Common/StreamBinder.cpp $(SEVENZ_DIR)/Common/StreamObjects.cpp \
-	$(SEVENZ_DIR)/Common/StreamUtils.cpp $(SEVENZ_DIR)/Common/VirtThread.cpp \
-	$(SEVENZ_DIR)/Archive/Common/CoderMixer2.cpp $(SEVENZ_DIR)/Archive/Common/DummyOutStream.cpp \
-	$(SEVENZ_DIR)/Archive/Common/HandlerOut.cpp $(SEVENZ_DIR)/Archive/Common/InStreamWithCRC.cpp \
-	$(SEVENZ_DIR)/Archive/Common/MultiStream.cpp $(SEVENZ_DIR)/Archive/Common/ParseProperties.cpp \
-	$(SEVENZ_DIR)/Compress/Bcj2Coder.cpp $(SEVENZ_DIR)/Compress/Bcj2Register.cpp \
-	$(SEVENZ_DIR)/Compress/BcjCoder.cpp $(SEVENZ_DIR)/Compress/BcjRegister.cpp \
-	$(SEVENZ_DIR)/Compress/BranchMisc.cpp $(SEVENZ_DIR)/Compress/BranchRegister.cpp \
-	$(SEVENZ_DIR)/Compress/ByteSwap.cpp $(SEVENZ_DIR)/Compress/CopyCoder.cpp \
-	$(SEVENZ_DIR)/Compress/CopyRegister.cpp $(SEVENZ_DIR)/Compress/DeltaFilter.cpp \
-	$(SEVENZ_DIR)/Compress/Lzma2Decoder.cpp $(SEVENZ_DIR)/Compress/Lzma2Register.cpp \
-	$(SEVENZ_DIR)/Compress/LzmaDecoder.cpp $(SEVENZ_DIR)/Compress/LzmaRegister.cpp \
-	$(SEVENZ_DIR)/Crypto/7zAes.cpp $(SEVENZ_DIR)/Crypto/7zAesRegister.cpp \
-	$(SEVENZ_DIR)/Crypto/MyAes.cpp $(SEVENZ_DIR)/Crypto/MyAesReg.cpp \
-	$(SEVENZ_DIR)/Archive/7z/7zCompressionMode.cpp $(SEVENZ_DIR)/Archive/7z/7zDecode.cpp \
-	$(SEVENZ_DIR)/Archive/7z/7zExtract.cpp $(SEVENZ_DIR)/Archive/7z/7zHandler.cpp \
-	$(SEVENZ_DIR)/Archive/7z/7zHeader.cpp $(SEVENZ_DIR)/Archive/7z/7zIn.cpp \
-	$(SEVENZ_DIR)/Archive/7z/7zProperties.cpp $(SEVENZ_DIR)/Archive/7z/7zSpecStream.cpp
-
-ASSETS := $(wildcard assets/*)
-GEN_SRCS := $(patsubst assets/%,gen/assets/%,$(ASSETS:=.c))
-APP_ASSETS := assets-app/param.json assets-app/icon0.png assets-app/pic1.png
-
-ifneq ($(NTFS_LIBRARY),)
-WEB_SRCS += src/ntfs_image.c src/ntfs_mount.c src/ntfs_partitions.c src/ntfs_routes.c src/pkg_source_journal.c
-PKG_SOURCE_INPUTS += src/ntfs_mount.c src/ntfs_mount.h src/ntfs_image.c src/ntfs_image.h src/ntfs_partitions.c src/ntfs_partitions.h src/ntfs_slate.h $(LZMA_C_DIR)/Sha256.c $(LZMA_C_DIR)/Sha256.h
-PKG_SOURCE_NTFS_ARG := --ntfs-library "$(NTFS_LIBRARY)"
-endif
-BFPILOT_OBJS := $(patsubst %.c,build/bfpilot/%.o,$(WEB_SRCS) $(GEN_SRCS))
-BFPILOT_ARCHIVE_OBJS := $(patsubst %.cpp,build/bfpilot-archive/%.o,$(ARCHIVE_WORKER_SRCS) $(ARCHIVE_UNRAR_SRCS) $(ARCHIVE_SEVENZ_CPP_SRCS))
-BFPILOT_ARCHIVE_OBJS += $(patsubst %.c,build/bfpilot-archive/%.o,$(ARCHIVE_SEVENZ_C_SRCS))
-
-COMMON_CFLAGS := -Os -Wall -Werror -Isrc
-COMMON_CFLAGS += -MMD -MP
-COMMON_CFLAGS += -ffunction-sections -fdata-sections
-COMMON_CFLAGS += -DVERSION_TAG=\"$(VERSION_TAG)\"
-COMMON_CFLAGS += -DBUILD_VERSION=\"$(BUILD_VERSION)\"
-COMMON_CFLAGS += -DBFPILOT_SDK_PATH=\"$(PS5_PAYLOAD_SDK)\"
-
-# RAR/7z/ZIP extraction is always part of the all-in-one release.
-ENABLE_ARCHIVE := 1
-
-BFPILOT_CFLAGS := $(COMMON_CFLAGS)
-# The C parts never unwind; the loader would keep those tables in memory.
-BFPILOT_CFLAGS += -fno-asynchronous-unwind-tables -fno-unwind-tables
-BFPILOT_CFLAGS += -DBFPILOT_ENABLE_REMOTE_PKG=1
-BFPILOT_CFLAGS += -DBFPILOT_ENABLE_REMOTE_PKG_INSTALL=1
-BFPILOT_CFLAGS += -DBFPILOT_PKG_SOURCE_EMBED=1
-BFPILOT_CFLAGS += -DBFPILOT_PAYLOAD_NAME=\"ps5-nexus-files\"
-BFPILOT_CFLAGS += -DBFPILOT_BUILD_MODE=\"file-manager\"
-BFPILOT_CFLAGS += -DBFPILOT_WEB_PORT=$(WEB_PORT)
-BFPILOT_CFLAGS += -DBFPILOT_DEBUG_NOTIFICATIONS=0
-BFPILOT_CFLAGS += -DBFPILOT_BOOT_NOTIFY=0
-BFPILOT_CFLAGS += -DBFPILOT_FULL_ARCHIVE_EMBED=1
-BFPILOT_CFLAGS += -Ithird_party/libsmb2/include
-ifneq ($(NET_CURL_ROOT),)
-BFPILOT_CFLAGS += -DBFPILOT_ENABLE_NET_READ=1 -DCURL_STATICLIB $(if $(BFPILOT_HTTPS),-DBFPILOT_ENABLE_HTTPS=1)
-BFPILOT_CFLAGS += -I"$(NET_CURL_ROOT)/include" -Ithird_party/yxml
-endif
-ifneq ($(NTFS_LIBRARY),)
-BFPILOT_CFLAGS += -DBFPILOT_ENABLE_NTFS_IMAGE=1
-endif
-# Tile registration and the embedded PKG worker are always in this one file.
-# Match established PS5 payloads by linking AppInst together with SceIpmi.
-BFPILOT_CFLAGS += -DBFPILOT_ENABLE_INTEGRATED_ARCHIVE=$(ENABLE_ARCHIVE)
-
-ifeq ($(ENABLE_ARCHIVE),1)
-BFPILOT_LINK_ARCHIVE_OBJS := $(BFPILOT_ARCHIVE_OBJS)
-else
-BFPILOT_LINK_ARCHIVE_OBJS :=
-endif
-
-COMMON_LDFLAGS := -Wl,--gc-sections -Wl,--icf=safe -Wl,-O2
-# Large buffers go back to the console when freed (src/large_alloc.c).
-LARGE_ALLOC_WRAPS := --wrap=malloc --wrap=calloc --wrap=realloc --wrap=free --wrap=posix_memalign
-comma := ,
-LINK_NO_AS_NEEDED := -Wl,--no-as-needed
-ARCHIVE_WORKER_DEFINES := -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE -D_UNIX
-ARCHIVE_WORKER_DEFINES += -DPS5_PAYLOAD -DSILENT -DRAR_SMP -DNDEBUG
-ARCHIVE_SEVENZ_DEFINES := -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE -D_UNIX
-ARCHIVE_SEVENZ_DEFINES += -DZ7_EXTRACT_ONLY -DZ7_PROG_VARIANT_R -DZ7_AFFINITY_DISABLE
-ARCHIVE_WORKER_INCLUDES := -Isrc -I$(UNRAR_SRC_DIR) -I$(MINIZ_DIR)
-ARCHIVE_WORKER_INCLUDES += -I$(LZMA_C_DIR) -I$(LZMA_CPP_DIR) -I$(SEVENZ_DIR)
-ARCHIVE_WORKER_CXXFLAGS := -O2 -std=c++11 -Wall -fexceptions
-ARCHIVE_WORKER_CXXFLAGS += -MMD -MP -ffunction-sections -fdata-sections
-ARCHIVE_WORKER_CXXFLAGS += -Wno-logical-op-parentheses -Wno-switch
-ARCHIVE_WORKER_CXXFLAGS += -Wno-dangling-else -Wno-unused-parameter -Wno-reorder
-ARCHIVE_WORKER_CXXFLAGS += -Wno-unused-function
-ARCHIVE_WORKER_CXXFLAGS += -Wno-unused-variable -Wno-unused-but-set-variable
-ARCHIVE_WORKER_CXXFLAGS += -Wno-missing-braces -Wno-nontrivial-memcall
-ARCHIVE_WORKER_CFLAGS := -O2 -Wall -Wno-unused-parameter
-ARCHIVE_WORKER_CFLAGS += -MMD -MP -ffunction-sections -fdata-sections
-ARCHIVE_WORKER_LDFLAGS := -pthread -lSceNotification
-
-CC_CMD := $(PYTHON) compile_wrapper.py "$(CC)"
-CXX_CMD := $(PYTHON) compile_wrapper.py "$(CXX)"
-STRIP_CMD := "$(STRIP)"
-DEPLOY_CMD := "$(PS5_DEPLOY)"
-
-ifeq ($(HOST_IS_WINDOWS),1)
-CURDIR_POSIX := $(shell pwd)
-PS5_PAYLOAD_SDK_SHELL := $(subst \,/,$(PS5_PAYLOAD_SDK))
-LLVM_CONFIG_SHELL := $(subst \,/,$(LLVM_CONFIG))
-LLVM_BINDIR_SHELL := $(subst \,/,$(LLVM_BINDIR))
-RUN_ENV := cd "$(CURDIR_POSIX)" && export LLVM_CONFIG="$(LLVM_CONFIG_SHELL)" && export LLVM_BINDIR="$(LLVM_BINDIR_SHELL)" && export PATH="$(LLVM_BINDIR_SHELL):$$PATH"
-STRIP_CMD := "$(LLVM_BINDIR_SHELL)/llvm-strip"
-WINDOWS_CXX_LD_CMD := "$(LLVM_BINDIR_SHELL)/ld.lld.exe"
-WINDOWS_CXX_LINK_PREFIX := -m elf_x86_64_fbsd --sysroot="$(PS5_PAYLOAD_SDK_SHELL)"
-WINDOWS_CXX_LINK_PREFIX += -T "$(PS5_PAYLOAD_SDK_SHELL)/ldscripts/elf_x86_64.x"
-WINDOWS_CXX_LINK_PREFIX += --gc-sections --icf=safe -O2
-WINDOWS_CXX_LINK_PREFIX += -pie --eh-frame-hdr --hash-style=sysv --build-id=sha1
-WINDOWS_CXX_LINK_PREFIX += --unresolved-symbols=report-all -z now
-WINDOWS_CXX_LINK_PREFIX += -z start-stop-visibility=hidden -z rodynamic
-WINDOWS_CXX_LINK_PREFIX += -z common-page-size=0x4000 -z max-page-size=0x4000
-WINDOWS_CXX_LINK_PREFIX += -z dead-reloc-in-nonalloc=.debug_*=0xffffffffffffffff
-WINDOWS_CXX_LINK_PREFIX += -z dead-reloc-in-nonalloc=.debug_ranges=0xfffffffffffffffe
-WINDOWS_CXX_LINK_PREFIX += -z dead-reloc-in-nonalloc=.debug_loc=0xfffffffffffffffe
-WINDOWS_CXX_LINK_PREFIX += --default-script main.script --lto=full
-WINDOWS_CXX_LINK_PREFIX += -plugin-opt=-emit-jump-table-sizes-section
-WINDOWS_CXX_LINK_PREFIX += -L"$(PS5_PAYLOAD_SDK_SHELL)/target/lib"
-WINDOWS_CXX_LINK_PREFIX += -L"$(PS5_PAYLOAD_SDK_SHELL)/target/user/homebrew/lib" -L.
-WINDOWS_CXX_LINK_PREFIX += -l:crt1.o -l:crti.o -l:crtbegin.o
-WINDOWS_CXX_LINK_PREFIX += -lunwind -lc++abi -lc++ -lc
-# AppInst uses SceIpmi internally; keep both direct dependencies in the main ELF.
-# They must follow the objects so LLD preserves the same dependency order as
-# the official compiler-driver build.
-WINDOWS_CXX_LINK_SUFFIX := -lSceIpmi -lSceAppInstUtil
-WINDOWS_CXX_LINK_SUFFIX += -lSceNotification -lkernel_web -lSceLibcInternal
-WINDOWS_CXX_LINK_SUFFIX += -lSceNet -lpthread -lc_stub_weak -lkernel_stub_weak
-WINDOWS_CXX_LINK_SUFFIX += -l:crtend.o -l:crtn.o
-WINDOWS_PKG_WORKER_LINK_SUFFIX := -lSceSystemService -lSceUserService
-WINDOWS_PKG_WORKER_LINK_SUFFIX += -lSceAppInstUtil -lSceNotification
-WINDOWS_PKG_WORKER_LINK_SUFFIX += -lkernel_sys -lSceNet -lpthread
-WINDOWS_PKG_WORKER_LINK_SUFFIX += -lSceLibcInternal -lkernel_web
-WINDOWS_PKG_WORKER_LINK_SUFFIX += -lc_stub_weak -lkernel_stub_weak
-WINDOWS_PKG_WORKER_LINK_SUFFIX += -l:crtend.o -l:crtn.o
-define run
-$(RUN_ENV) && $(1)
-endef
-else
-define run
-$(1)
-endef
-endif
-
-all: bfpilot
-
-$(BFPILOT_OBJS) $(BFPILOT_ARCHIVE_OBJS) $(PKG_WORKER_OBJ) $(PKG_WORKER_BIN) $(PKG_SOURCE_BIN) $(FULL_ARCHIVE_BIN) $(SMB_LIBRARY): $(TOOLCHAIN_STAMP)
-$(BFPILOT_OBJS): $(APP_BUILD_STAMP)
-
-bfpilot: $(BFPILOT_BIN)
-
-gen/assets:
-	$(call run,mkdir -p $@)
-
-gen/assets/%.c: assets/% scripts/pack_blob.py | gen/assets
-	$(call run,$(PYTHON) scripts/pack_blob.py page $< $@ --path $*)
-
-# Helper programs and the CA list are embedded packed (src/packed_blob.h).
-build/internal/%.lzma: build/internal/%.elf scripts/pack_blob.py
-	$(call run,$(PYTHON) scripts/pack_blob.py lzma $< $@)
-
-build/internal/cacert.lzma: third_party/cacert/cacert.pem scripts/pack_blob.py
-	$(call run,$(PYTHON) scripts/pack_blob.py lzma $< $@)
-
-build/bfpilot/src/https_fetch.o: build/internal/cacert.lzma
-
-build/bfpilot/%.o: %.c Makefile compile_wrapper.py
-	$(call run,mkdir -p $(dir $@))
-	$(call run,$(CC_CMD) $(BFPILOT_CFLAGS) -c $< -o $@)
-
-# The worker is embedded as bytes in the public bfpilot.elf. It is never a
-# release artifact and exists in build/ only long enough to feed .incbin.
-build/internal/%.o: src/%.c src/kernel_guard.h src/pkg_protocol.h src/appinst_pkg_abi.h src/pkg_worker_uri.h src/pkg_source_wire.h src/firmware.h Makefile
-	$(call run,mkdir -p $(dir $@))
-	$(call run,$(CC_CMD) -Os -Wall -Wextra -Werror -MMD -MP -Isrc -c $< -o $@)
-
-ifeq ($(HOST_IS_WINDOWS),1)
-$(PKG_WORKER_BIN): $(PKG_WORKER_OBJ)
-	$(call run,$(WINDOWS_CXX_LD_CMD) -o $@ $(WINDOWS_CXX_LINK_PREFIX) $(PKG_WORKER_OBJ) $(WINDOWS_PKG_WORKER_LINK_SUFFIX))
-	$(call run,$(STRIP_CMD) --strip-all $@)
-else
-$(PKG_WORKER_BIN): $(PKG_WORKER_OBJ)
-	$(call run,"$(CC)" $(COMMON_LDFLAGS) -o $@ $(PKG_WORKER_OBJ) -lSceSystemService -lSceUserService -lSceAppInstUtil -lSceNotification -lkernel_sys -lpthread)
-	$(call run,$(STRIP_CMD) --strip-all $@)
-endif
-
-build/bfpilot/src/pkg_worker_client.o: $(PKG_WORKER_BIN:.elf=.lzma)
-
-$(PKG_SOURCE_BIN): $(PKG_SOURCE_INPUTS) $(APP_BUILD_STAMP) $(SMB_LIBRARY) $(NTFS_LIBRARY) scripts/build_pkg_source.py compile_wrapper.py Makefile
-	$(call run,$(PYTHON) scripts/build_pkg_source.py $(PKG_SOURCE_CURL_ARG) $(PKG_SOURCE_NTFS_ARG))
-
-build/bfpilot/src/pkg_source_client.o: $(PKG_SOURCE_BIN:.elf=.lzma)
-
-$(FULL_ARCHIVE_BIN): $(FULL_ARCHIVE_INPUTS) scripts/build_full_archive_helper.py src/fs_at.c src/fs_at.h src/kernel_guard.c src/kernel_guard.h
-	$(call run,$(PYTHON) scripts/build_full_archive_helper.py)
-
-build/bfpilot/src/full_archive_client.o: $(FULL_ARCHIVE_BIN:.elf=.lzma)
-
-$(SMB_LIBRARY): $(SMB_INPUTS) scripts/build_smb_library.py
-	$(call run,$(PYTHON) scripts/build_smb_library.py)
-
-ifneq ($(NTFS_LIBRARY),)
-$(NTFS_LIBRARY): $(NTFS_INPUTS)
-	$(call run,"$(CARGO)" build --offline --locked --release --target $(NTFS_RUST_TARGET) --manifest-path $(NTFS_MANIFEST) --target-dir $(NTFS_TARGET_DIR))
-endif
-
-build/bfpilot-archive/%.o: %.cpp Makefile compile_wrapper.py
-	$(call run,mkdir -p $(dir $@))
-	$(call run,$(CXX_CMD) $(ARCHIVE_WORKER_CXXFLAGS) $(ARCHIVE_WORKER_DEFINES) $(ARCHIVE_SEVENZ_DEFINES) $(ARCHIVE_WORKER_INCLUDES) -DUNRAR -DBFPILOT_ARCHIVE_INTEGRATED=1 -c $< -o $@)
-
-build/bfpilot-archive/%.o: %.c Makefile compile_wrapper.py
-	$(call run,mkdir -p $(dir $@))
-	$(call run,$(CC_CMD) $(ARCHIVE_WORKER_CFLAGS) $(ARCHIVE_WORKER_DEFINES) $(ARCHIVE_SEVENZ_DEFINES) $(ARCHIVE_WORKER_INCLUDES) -DBFPILOT_ARCHIVE_INTEGRATED=1 -c $< -o $@)
-
-ifeq ($(HOST_IS_WINDOWS),1)
-$(BFPILOT_BIN): $(BFPILOT_OBJS) $(if $(filter 1,$(ENABLE_ARCHIVE)),$(BFPILOT_ARCHIVE_OBJS)) $(APP_ASSETS) $(SMB_LIBRARY) $(NET_CURL_PREREQ) $(NTFS_LIBRARY)
-	$(file >build/bfpilot-link.rsp,$(BFPILOT_OBJS) $(BFPILOT_LINK_ARCHIVE_OBJS) $(SMB_LIBRARY) $(NET_CURL_LINK) $(NTFS_LIBRARY))
-	$(call run,$(WINDOWS_CXX_LD_CMD) -o $@ $(WINDOWS_CXX_LINK_PREFIX) $(LARGE_ALLOC_WRAPS) @build/bfpilot-link.rsp $(WINDOWS_CXX_LINK_SUFFIX))
-	$(call run,$(STRIP_CMD) --strip-all $@)
-else
-$(BFPILOT_BIN): $(BFPILOT_OBJS) $(if $(filter 1,$(ENABLE_ARCHIVE)),$(BFPILOT_ARCHIVE_OBJS)) $(APP_ASSETS) $(SMB_LIBRARY) $(NET_CURL_PREREQ) $(NTFS_LIBRARY)
-	$(call run,"$(CXX)" $(COMMON_LDFLAGS) $(addprefix -Wl$(comma),$(LARGE_ALLOC_WRAPS)) $(LINK_NO_AS_NEEDED) -lSceIpmi -o $@ $(BFPILOT_OBJS) $(BFPILOT_LINK_ARCHIVE_OBJS) $(SMB_LIBRARY) $(NET_CURL_LINK) $(NTFS_LIBRARY) -lSceAppInstUtil $(ARCHIVE_WORKER_LDFLAGS))
-	$(call run,$(STRIP_CMD) --strip-all $@)
-endif
-
-# Release builds must carry FTP/WebDAV and NTFS; default builds omit both.
-ifneq ($(filter release,$(MAKECMDGOALS)),)
-ifeq ($(strip $(BFPILOT_NET_CURL_PREFIX)),)
-$(error release needs BFPILOT_NET_CURL_PREFIX (the pinned libcurl install))
-endif
-ifneq ($(BFPILOT_HTTPS),1)
-$(error release needs a curl install that was built with --tls)
-endif
-ifneq ($(BFPILOT_NTFS_IMAGE),1)
-$(error release needs BFPILOT_NTFS_IMAGE=1)
-endif
-endif
-release: inspect-imports
-	@echo "release: FTP/WebDAV and NTFS enabled"
-inspect-imports: all
-	$(call run,BFPILOT_HTTPS=$(BFPILOT_HTTPS) bash scripts/inspect_imports.sh $(BFPILOT_BIN))
-
-deploy-bfpilot: bfpilot
-	$(call run,$(DEPLOY_CMD) -h $(PS5_HOST) -p $(PS5_PORT) $(BFPILOT_BIN))
-
-ps5-diag:
-	$(call run,$(PYTHON) scripts/ps5_diag.py)
-
-ps5-smoke:
-	$(call run,$(PYTHON) scripts/ps5_smoke.py)
-
-ps5-storage-audit:
-	$(call run,$(PYTHON) scripts/ps5_storage_audit.py)
-
-ps5-archive-perf:
-	$(call run,$(PYTHON) scripts/ps5_archive_perf.py)
-
-ps5-transfer-perf:
-	$(call run,$(PYTHON) scripts/ps5_transfer_perf.py)
+gen:
+	mkdir gen
 
 clean:
-	$(call run,rm -rf $(BFPILOT_BIN) $(LEGACY_HELPER_BINS) build gen)
+	rm -rf $(BIN) $(LINUX_BIN) gen
+	rm -rf .build-ps5/release .build-ps5/debug .build-linux
+	rm -rf .build-smb2
+	rm -rf .build-fullscreen
+	rm -rf .build-curl
+	rm -rf .build-ntfs
+	rm -rf .build-libarchive .build-jansson
 
-.SECONDARY: $(GEN_SRCS)
--include $(BFPILOT_OBJS:.o=.d) $(BFPILOT_ARCHIVE_OBJS:.o=.d) $(PKG_WORKER_OBJ:.o=.d)
-.PHONY: release all bfpilot inspect-imports clean deploy-bfpilot ps5-diag ps5-smoke ps5-storage-audit ps5-archive-perf ps5-transfer-perf
+gen/%.c: assets/% gen-asset-module.py | gen
+	$(PYTHON) gen-asset-module.py --path $* $< > $@
+
+$(BIN): $(PS5_BUILD_BIN) force-copy
+	cp $< $@
+
+$(LINUX_BIN): $(LINUX_BUILD_BIN) force-copy
+	cp $< $@
+
+# Keep libcurl before libsmb2 for static linking.
+$(PS5_BUILD_BIN): $(PS5_SRCS) $(HEADERS) $(GEN_SRCS) assets/icon0.png assets/param.json Makefile $(CURL_LIB) $(SMB2_PS5_LIB) $(NTFS_LIB) $(ARCHIVE_LIB) $(JANSSON_LIB) .build-fullscreen/source.stamp
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c %.a,$^) $(LDADD)
+	$(STRIP) $@
+
+$(LINUX_BUILD_BIN): $(LINUX_SRCS) $(HEADERS) $(GEN_SRCS) Makefile $(CURL_LINUX_LIB) $(SMB2_LINUX_LIB) $(NTFS_LINUX_LIB) $(ARCHIVE_LINUX_LIB) $(JANSSON_LINUX_LIB)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(LINUX_CFLAGS) -o $@ $(filter %.c %.a,$^) $(LINUX_LDADD)
+	$(HOST_STRIP) $@
+
+.build-fullscreen/source.stamp: Makefile patches/browser-fullscreen-embed.patch .gitmodules $(FULLSCREEN_INPUTS)
+	@test -f vendor/browser-fullscreen/src/main.c || \
+	  (echo "Initialize fullscreen with: git submodule update --init --recursive" >&2; exit 1)
+	mkdir -p .build-fullscreen
+	cp vendor/browser-fullscreen/src/*.[ch] .build-fullscreen/
+	git apply --directory=.build-fullscreen patches/browser-fullscreen-embed.patch
+	touch $@
+
+.build-fullscreen/hbc_patch.c: .build-fullscreen/source.stamp
+	@test -f $@
+
+# Patch a build copy only. The first prerequisite is the patch file.
+define prepare_vendor
+	@test -f vendor/$(1)/$(2) || \
+	  (echo "Initialize $(1) with: git submodule update --init --recursive" >&2; exit 1)
+	rm -rf $(@D)/source
+	mkdir -p $(@D)/source
+	cp -R vendor/$(1)/. $(@D)/source/
+	rm -rf $(@D)/source/.git
+	git apply --directory=$(@D)/source $<
+endef
+
+.build-libarchive/source.stamp: patches/libarchive-wfm.patch Makefile .gitmodules $(ARCHIVE_HEAD) $(wildcard vendor/libarchive/CMakeLists.txt vendor/libarchive/libarchive/*.[ch] vendor/libarchive/libarchive/CMakeLists.txt vendor/libarchive/build/version)
+	$(call prepare_vendor,libarchive,libarchive/archive.h)
+	touch $@
+
+.build-jansson/source.stamp: patches/jansson-wfm.patch Makefile .gitmodules $(JANSSON_HEAD) $(wildcard vendor/jansson/CMakeLists.txt vendor/jansson/src/*.[ch] vendor/jansson/cmake/*.cmake)
+	$(call prepare_vendor,jansson,src/jansson.h)
+	touch $@
+
+$(ARCHIVE_LIB) $(JANSSON_LIB): FORMAT_TOOLCHAIN := $(FORMAT_PS5)
+$(ARCHIVE_LINUX_LIB) $(JANSSON_LINUX_LIB): FORMAT_TOOLCHAIN := $(FORMAT_LINUX)
+
+$(ARCHIVE_LIB) $(ARCHIVE_LINUX_LIB): .build-libarchive/source.stamp
+	$(CMAKE) -S $(<D)/source -B $(dir $(@D)) $(FORMAT_FLAGS) $(FORMAT_TOOLCHAIN) $(ARCHIVE_FLAGS)
+	$(CMAKE) --build $(dir $(@D)) --target archive_static --parallel 4
+
+$(JANSSON_LIB) $(JANSSON_LINUX_LIB): .build-jansson/source.stamp
+	$(CMAKE) -S $(<D)/source -B $(dir $(@D)) $(FORMAT_FLAGS) $(FORMAT_TOOLCHAIN) $(JANSSON_FLAGS)
+	$(CMAKE) --build $(dir $(@D)) --target jansson --parallel 4
+
+.build-smb2/%/source.stamp: patches/libsmb2-wfm.patch Makefile .gitmodules $(SMB2_INPUTS)
+	$(call prepare_vendor,libsmb2,include/smb2/libsmb2.h)
+	touch $@
+
+$(SMB2_LINUX_LIB): .build-smb2/linux/source.stamp
+	$(CMAKE) -S .build-smb2/linux/source -B .build-smb2/linux/build $(SMB2_CMAKE_FLAGS) \
+	  -DENABLE_LIBQUIC=OFF -DENABLE_RDMA=OFF \
+	  -DCMAKE_C_COMPILER="$(HOST_CC)" '-DCMAKE_C_FLAGS=$(SMB2_CFLAGS)'
+	$(CMAKE) --build .build-smb2/linux/build --target smb2 --parallel 4
+
+$(SMB2_PS5_LIB): .build-smb2/ps5/source.stamp
+	$(CMAKE) -S .build-smb2/ps5/source -B .build-smb2/ps5/build $(SMB2_CMAKE_FLAGS) \
+	  -DCMAKE_SYSTEM_NAME=FreeBSD -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+	  -DCMAKE_C_COMPILER="$(PS5_PAYLOAD_SDK)/bin/prospero-clang" \
+	  -DCMAKE_AR="$(PS5_PAYLOAD_SDK)/bin/prospero-ar" \
+	  -DCMAKE_RANLIB="$(PS5_PAYLOAD_SDK)/bin/prospero-ranlib" \
+	  '-DCMAKE_C_FLAGS=$(SMB2_CFLAGS) -flto=thin -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables' \
+	  '-DCMAKE_C_FLAGS_RELEASE=-Oz -DNDEBUG'
+	$(CMAKE) --build .build-smb2/ps5/build --target smb2 --parallel 4
+
+.build-curl/source.stamp: patches/curl-digest.patch Makefile .gitmodules $(CURL_INPUTS)
+	$(call prepare_vendor,curl,CMakeLists.txt)
+	# Older build trees cached vendor/curl as their CMake source directory.
+	rm -f .build-curl/linux/CMakeCache.txt .build-curl/ps5/CMakeCache.txt
+	touch $@
+
+$(CURL_LINUX_LIB): .build-curl/source.stamp
+	$(CMAKE) -S .build-curl/source -B .build-curl/linux $(CURL_FLAGS) -DCMAKE_C_FLAGS='$(CURL_CFLAGS)'
+	$(CMAKE) --build .build-curl/linux --target libcurl_static --parallel 4
+
+$(CURL_LIB): .build-curl/source.stamp
+	$(CMAKE) -S .build-curl/source -B .build-curl/ps5 $(CURL_FLAGS) \
+	  -DCMAKE_SYSTEM_NAME=FreeBSD -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+	  -DCMAKE_C_COMPILER=$(PS5_PAYLOAD_SDK)/bin/prospero-clang \
+	  -DCMAKE_FIND_ROOT_PATH=$(PS5_PAYLOAD_SDK)/target -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+	  '-DCMAKE_C_FLAGS_MINSIZEREL=-Oz -DNDEBUG' \
+	  -DCMAKE_C_FLAGS='$(CURL_CFLAGS) -flto=thin -fno-unwind-tables -fno-asynchronous-unwind-tables' \
+	  -DCMAKE_AR=$(PS5_PAYLOAD_SDK)/bin/prospero-ar -DCMAKE_RANLIB=$(PS5_PAYLOAD_SDK)/bin/prospero-ranlib
+	$(CMAKE) --build .build-curl/ps5 --target libcurl_static --parallel 4
+
+.build-ntfs/source.stamp: patches/ntfs-3g-library.patch Makefile .gitmodules $(NTFS_INPUTS)
+	$(call prepare_vendor,ntfs-3g,libntfs-3g/volume.c)
+	cd .build-ntfs/source && autoreconf -fi
+	touch $@
+
+$(NTFS_LINUX_LIB): .build-ntfs/source.stamp
+	mkdir -p .build-ntfs/linux
+	cd .build-ntfs/linux && ../source/configure $(NTFS_FLAGS) CC="$(HOST_CC)" CFLAGS='-Os -ffunction-sections -fdata-sections'
+	$(MAKE) -C .build-ntfs/linux/libntfs-3g -j4
+
+$(NTFS_LIB): .build-ntfs/source.stamp
+	mkdir -p .build-ntfs/ps5
+	cd .build-ntfs/ps5 && ../source/configure $(NTFS_FLAGS) --host=x86_64-unknown-freebsd \
+	  CC="$(PS5_PAYLOAD_SDK)/bin/prospero-clang" AR="$(PS5_PAYLOAD_SDK)/bin/prospero-ar" \
+	  RANLIB="$(PS5_PAYLOAD_SDK)/bin/prospero-ranlib" STRIP="$(PS5_PAYLOAD_SDK)/bin/prospero-strip" \
+	  CFLAGS='-Oz -flto=thin -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables'
+	$(MAKE) -C .build-ntfs/ps5/libntfs-3g -j4

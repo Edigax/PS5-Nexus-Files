@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="./assets/icon.svg" width="128" alt="PS5 Nexus Files" />
+  <img src="./.github/media/icon.svg" width="128" alt="PS5 Nexus Files" />
 </p>
 <h1 align="center">PS5 Nexus Files</h1>
 <p align="center">
-  Lightweight, full-featured PS5 web file manager, archive extractor, network browser, and PKG installer.<br>
-  Created by <b><a href="https://github.com/Edigax">Edigax</a></b>.
+  PS5 web file manager, NTFS &amp; network share browser, archive extractor, and PKG installer.<br>
+  Powered by <b><a href="https://github.com/owendswang/ps5-web-file-manager">ps5-web-file-manager</a></b> &bull; Branded &amp; themed by <b><a href="https://github.com/Edigax">Edigax</a></b>.
 </p>
 
 > [!WARNING]
@@ -15,35 +15,23 @@
   <a href="https://github.com/Edigax/PS5-Nexus-Files/actions"><img src="https://img.shields.io/github/actions/workflow/status/Edigax/PS5-Nexus-Files/verify.yml?style=flat-square" alt="Build Status" /></a>
 </p>
 
-<p align="center">
-  <b>Web UI/UX Preview</b><br>
-  <img src="./.github/media/preview.png" width="760" alt="PS5 Nexus Files UI Preview" />
-</p>
-
 ## Why PS5 Nexus Files?
 
-**PS5 Nexus Files** runs an HTTP web dashboard directly on your console (`http://<ps5-ip>:5905`) for browsing drives, managing archives, and installing packages from your TV, phone, or computer:
+**PS5 Nexus Files** runs an HTTP web file manager directly on your console (`http://<ps5-ip>:5905/`) based on **owendswang/ps5-web-file-manager**, styled for the PS5 Nexus ecosystem:
 
-- **Lightweight footprint.** Designed to stay under **9 MB of RAM at idle**, freeing its search index and archive worker automatically after jobs finish.
-- **Standalone Media tile.** Registers a dedicated Media tile (`NEXF00001`, **PS5 Nexus Files**) on your PS5 home screen so you can reopen it directly without colliding with other file managers.
-- **Complete file & archive toolkit.** Browse internal, M.2, and USB/NTFS storage; upload or download TAR bundles; edit text files; view images; and extract ZIP, RAR, 7z, and split/encrypted archives directly on the console.
-- **Network shares & payload tools.** Connect over SMB, FTP, or WebDAV; launch `.elf` / `.bin` / `.js` payloads; install `.pkg` files with internal/M.2 target switching; and optionally monitor storage, temperatures, and fan speed.
+- **Dedicated Home Screen tile (`NEXF00001`).** Automatically registers **PS5 Nexus Files** under **Media** on startup without colliding with other file managers.
+- **Built for fast game dump & USB transfers.** Copy, move, rename, delete, edit text files, change Unix permissions, and calculate folder sizes across internal storage, M.2, USB, and read/write USB **NTFS** partitions.
+- **Remote & archive tools.** Browse **SMB**, **FTP**, and **WebDAV** shares; upload or download `.tar` bundles from another browser on your network; preview images; install `.pkg` files; launch `.elf` payloads via `localhost:9021`; and extract `.7z`, `.zip`, `.rar`, `.tar`, `.gz`, `.xz`, `.zst`, and more using **`wfm-7zip-helper.elf`**.
+- **PS5 Browser Fullscreen support.** Toggle fullscreen mode directly from the topbar inside the PS5 browser.
 
 ---
 
 ## Setup Instructions
 
-1. Download `ps5-nexus-files-v1.0.0.elf` from [Releases](https://github.com/Edigax/PS5-Nexus-Files/releases/latest).
-2. Send `ps5-nexus-files-v1.0.0.elf` to your jailbroken PS5 via `elfldr` (port `9021`) or add it to your **PS5 Nexus Loader** / **PS5 Nexus Manager** autoload sequence.
-3. Open **PS5 Nexus Files** under **Media** on your PS5, or visit `http://<ps5-ip>:5905/` in a browser on the same local network.
-
----
-
-## How to Use
-
-- **Files & Shortcuts:** Browse `/`, `/data`, `/data/homebrew`, `/mnt` USB drives, and network mounts; copy, move, rename, delete, search indexed paths, or change permissions (`chmod`).
-- **Controller Navigation:** Use **D-Pad** to highlight items, **R1** to open/press, **Square** to select, and **L2 / R2** to switch tabs.
-- **Settings & Optional Features:** Under **Settings**, switch languages (`English`, `Deutsch`, `Français`, `Italiano`, `العربية`), copy modes (`Clipboard` / `Destination` / `Both`), text scaling, and toggle **Packages**, **Payloads**, **Storage**, or **Temperature & Fan**.
+1. Download **`ps5-nexus-files-v2.0.0.elf`** (and **`wfm-7zip-helper.elf`** if you want archive extraction) from [Releases](https://github.com/Edigax/PS5-Nexus-Files/releases/latest).
+2. *(Optional for `.7z`/`.zip`/`.rar` extraction)* Copy **`wfm-7zip-helper.elf`** to `/data/wfm/wfm-7zip-helper.elf` on your PS5.
+3. Send **`ps5-nexus-files-v2.0.0.elf`** to your jailbroken PS5 via `elfldr` (port `9021`) or add it to your **PS5 Nexus Loader** / **PS5 Nexus Manager** autoload sequence.
+4. Open **PS5 Nexus Files** under **Media** on your PS5, or visit `http://<ps5-ip>:5905/` in a browser on the same local network.
 
 ---
 
@@ -62,22 +50,21 @@
 
 ## For Developers
 
-Requires the `ps5-payload-dev/sdk` toolchain (`PS5_PAYLOAD_SDK`), GNU Make, LLVM/Clang, and Python 3 (see [docs/BUILDING.md](./docs/BUILDING.md) for full release options with `libcurl`, `mbedTLS`, and `NTFS`):
+Requires the [ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk) toolchain (`PS5_PAYLOAD_SDK`), CMake, GNU Make, Autoconf, Automake, Libtool, pkg-config, and Python 3:
 
 ```bash
-export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
-./build.sh
+git submodule update --init --recursive
+export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+make
 ```
 
 ---
 
 ## Credits
 
-Code references and foundational tooling used by this project:
-
-- **[ItsBlurf](https://github.com/ItsBlurf)** &mdash; [BFpilot](https://github.com/ItsBlurf/BFpilot) upstream PS5 file manager, archive worker, and web UI architecture
-- **[john-tornblom](https://github.com/john-tornblom)** &mdash; [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) toolchain
-- **[Edigax](https://github.com/Edigax)** &mdash; **PS5 Nexus Files** standalone title packaging, theme adaptation &amp; custom icon
+- **[owendswang](https://github.com/owendswang)** &mdash; [ps5-web-file-manager](https://github.com/owendswang/ps5-web-file-manager) &amp; [wfm-7zip-helper](https://github.com/owendswang/wfm-7zip-helper)
+- **[john-tornblom](https://github.com/john-tornblom)** &mdash; [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) toolchain &amp; `websrv`/`ftpsrv` references
+- **[Edigax](https://github.com/Edigax)** &mdash; **PS5 Nexus Files** branding (`NEXF00001`), port `5905` configuration, theme palette &amp; icon
 
 ---
 
@@ -98,4 +85,4 @@ This tool is provided as-is for research and educational use only. Use at your o
 
 ## License
 
-Licensed under the **MIT License** / third-party open-source licenses &mdash; see [LICENSE](./LICENSE) and [NOTICE.md](./NOTICE.md).
+Licensed under the **GNU General Public License v3.0 or later** &mdash; see [LICENSE](./LICENSE).

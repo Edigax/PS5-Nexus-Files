@@ -26,23 +26,21 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install PS5 build prerequisites & LLVM 23.1.4
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build make python3 curl unzip xz-utils bzip2 binutils patchelf ca-certificates
+            cmake make python3 curl wget unzip xz-utils autoconf automake \
+            libtool pkg-config binutils ca-certificates
           curl -fsSL -o /tmp/llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/LLVM-23.1.4-Linux-X64.tar.xz"
           sudo mkdir -p /opt/llvm-23
           sudo tar -xJf /tmp/llvm.tar.xz -C /opt/llvm-23 --strip-components=1
           rm -f /tmp/llvm.tar.xz
-          echo "LLVM_BINDIR=/opt/llvm-23/bin" >> "$GITHUB_ENV"
-          echo "LLVM_CONFIG=/opt/llvm-23/bin/llvm-config" >> "$GITHUB_ENV"
           echo "/opt/llvm-23/bin" >> "$GITHUB_PATH"
-
-      - name: Add FreeBSD Rust target for NTFS support
-        run: rustup target add x86_64-unknown-freebsd
 
       - name: Download & unpack PS5 Payload SDK v0.50
         run: |
@@ -50,42 +48,71 @@ jobs:
             "https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip"
           sudo mkdir -p /opt/ps5-sdk-raw
           sudo unzip -q /tmp/ps5-payload-sdk.zip -d /opt/ps5-sdk-raw
+          rm -f /tmp/ps5-payload-sdk.zip
           SDK_DIR=$(find /opt/ps5-sdk-raw -maxdepth 3 -name prospero.mk -printf '%h\n' | head -n 1)
           SDK_ROOT=$(dirname "$SDK_DIR")
           test -f "$SDK_ROOT/toolchain/prospero.mk"
           echo "PS5_PAYLOAD_SDK=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/bin" >> "$GITHUB_PATH"
 
-      - name: Build static libcurl 8.23.0 + mbedTLS 3.6.8 for PS5
+      - name: Install libmicrohttpd for PS5 Payload SDK
         run: |
-          curl -fsSL -o /tmp/curl-8.23.0.tar.xz \
-            "https://curl.se/download/curl-8.23.0.tar.xz"
-          curl -fsSL -o /tmp/mbedtls-3.6.8.tar.bz2 \
-            "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2"
-          bash scripts/build_net_curl.sh ps5 /tmp/curl-8.23.0.tar.xz /tmp/bfpilot-curl-ps5 --tls /tmp/mbedtls-3.6.8.tar.bz2
+          for attempt in 1 2 3; do
+            if bash ./install-libmicrohttpd.sh; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
 
-      - name: Build release ELF (FTP/WebDAV/HTTPS + NTFS)
+      - name: Build PS5 Nexus Files ELF
+        run: make -j"$(nproc)"
+
+      - name: Fetch wfm-7zip-helper.elf
         run: |
-          make -j"$(nproc)" release \
-            BFPILOT_NET_CURL_PREFIX=/tmp/bfpilot-curl-ps5/install \
-            BFPILOT_NTFS_IMAGE=1
+          HELPER_URL=$(python3 - <<'EOF'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/owendswang/wfm-7zip-helper/releases/latest",
+              headers={"User-Agent": "ps5-nexus-files-ci"},
+          )
+          with urllib.request.urlopen(req, timeout=20) as r:
+              data = json.load(r)
+          for a in data.get("assets", []):
+              if a["name"].endswith(".elf"):
+                  print(a["browser_download_url"])
+                  break
+          EOF
+          )
+          test -n "$HELPER_URL"
+          curl -fsSL -o wfm-7zip-helper.elf "$HELPER_URL"
+          test -s wfm-7zip-helper.elf
 
       - name: Publish official release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          VERSION=$(awk -F'"' '/#define BUILD_VERSION / {print $2}' src/version.h | sed 's/^v//' | tr -d '\r')
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid BUILD_VERSION: $VERSION"; exit 1; }
+          VERSION=$(awk -F':=' '/^VERSION_TAG/ {gsub(/[[:space:]v]/, "", $2); print $2}' Makefile | tr -d '\r')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION_TAG: $VERSION"; exit 1; }
           TAG="ps5-nexus-files-v${VERSION}"
           ELF="ps5-nexus-files-v${VERSION}.elf"
-          cp bfpilot.elf "$ELF"
+          cp ps5-nexus-files.elf "$ELF"
           test -s "$ELF"
-          sha256sum "$ELF" > sha256sums.txt
+          sha256sum "$ELF" wfm-7zip-helper.elf > sha256sums.txt
           cat <<EOF > release_notes.md
           > **Testing Disclaimer:** Please test carefully on your target firmware before relying on this build. Running jailbreak payloads on PS5 interacts with low-level kernel and system services and may cause system instability or unexpected reboots.
 
-          PS5 Nexus Files \`v${VERSION}\` — Lightweight PS5 web file manager, archive extractor (ZIP/RAR/7z), SMB/FTP/WebDAV network client, NTFS reader, and direct PKG installer (\`NEXF00001\`, HTTP port \`5905\`).
+          **PS5 Nexus Files \`v${VERSION}\`** — Built from [owendswang/ps5-web-file-manager](https://github.com/owendswang/ps5-web-file-manager) with PS5 Nexus Files branding, Home Screen tile (\`NEXF00001\`), HTTP port \`5905\`, and Nexus navy/amber theme.
+
+          ### Included Assets
+          - \`${ELF}\` — Main PS5 Nexus Files web file manager payload
+          - \`wfm-7zip-helper.elf\` — Archive extraction helper (place at \`/data/wfm/wfm-7zip-helper.elf\` for \`.7z\` / \`.zip\` / \`.rar\` extraction)
+          - \`sha256sums.txt\` — SHA-256 checksums
+
+          \`\`\`
+          $(cat sha256sums.txt)
+          \`\`\`
           EOF
           for old_tag in $(gh release list --limit 50 --json tagName -q '.[].tagName'); do
             if [ "$old_tag" != "$TAG" ]; then
@@ -93,9 +120,9 @@ jobs:
             fi
           done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ELF" sha256sums.txt --clobber
+            gh release upload "$TAG" "$ELF" wfm-7zip-helper.elf sha256sums.txt --clobber
             gh release edit "$TAG" --prerelease=false --title "$TAG" --notes-file release_notes.md
           else
-            gh release create "$TAG" "$ELF" sha256sums.txt \
+            gh release create "$TAG" "$ELF" wfm-7zip-helper.elf sha256sums.txt \
               --target "$GITHUB_SHA" --title "$TAG" --notes-file release_notes.md
           fi

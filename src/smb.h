@@ -1,30 +1,35 @@
-#ifndef BFPILOT_SMB_H
-#define BFPILOT_SMB_H
-#include <stddef.h>
+#pragma once
+
+#include <limits.h>
 #include <stdint.h>
-typedef struct bfpilot_smb_record {
- char id[24],label[128],server[256],user[128],domain[128],password[256];
- /* V1 wire layout retained. Protection word:0 required signing,1 required
-  * encryption,2 explicit unsigned/guest compatibility. Not a boolean. */
- uint32_t dialect,encrypt;
-} bfpilot_smb_record_t;
-typedef struct bfpilot_smb_entry {
- const char *name;
- const char *display_name;
- uint64_t size,mtime,inode;
- int directory,link;
-} bfpilot_smb_entry_t;
-typedef struct bfpilot_smb_session bfpilot_smb_session_t;
-int bfpilot_smb_path(const char *path);
-int bfpilot_smb_validate_path(const char *path);
-/* Record callbacks receive a scrubbed copy: no password leaves this module. */
-int bfpilot_smb_records(int (*entry)(const bfpilot_smb_record_t *,void *),void *context);
-int bfpilot_smb_save(bfpilot_smb_record_t *record,int replace_password);
-int bfpilot_smb_remove(const char *id);
-int bfpilot_smb_list(const char *path,int (*entry)(const bfpilot_smb_entry_t *,void *),void *context);
-/* Sessions are owned by one calling worker, not shared between threads. */
-int bfpilot_smb_connect(const char *path,bfpilot_smb_session_t **out);
-void bfpilot_smb_disconnect(bfpilot_smb_session_t *session);
-const char *bfpilot_smb_relative(bfpilot_smb_session_t *session);
-void *bfpilot_smb_context(bfpilot_smb_session_t *session);
-#endif
+#include <microhttpd.h>
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+#include "json_util.h"
+
+typedef struct smb_address {
+  char path[PATH_MAX];
+  char server[256];
+  char share[256];
+  char relative[PATH_MAX];
+  char user[256];
+  char domain[256];
+  char password[512];
+} smb_address_t;
+
+int smb_path(const char *path);
+int smb_parse_address(const char *input, smb_address_t *address);
+int smb_path_current(const char *current, const char *root);
+/* Snapshot credentials for an already saved remote root; passwords stay in RAM. */
+int storage_remote_address(const char *path, smb_address_t *address);
+/* Serialize libsmb2 calls: its context registry is global, including sync calls. */
+void smb_lock(void);
+void smb_unlock(void);
+struct smb2_context *smb_connect_path(const char *path, smb_address_t *address);
+int smb_result(int result);
+void smb_append_spaces(strbuf_t *json, const char *current, int *first, int refresh);
+enum MHD_Result api_smb_shares(struct MHD_Connection *conn, const char *body, size_t size);
+enum MHD_Result api_smb_add(struct MHD_Connection *conn, const char *body,
+                            size_t size, int connecting);
+enum MHD_Result api_smb_remove(struct MHD_Connection *conn, const char *body,
+                               size_t size);

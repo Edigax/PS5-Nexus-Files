@@ -1,17 +1,32 @@
-/*
- * BFpilot - embedded asset registry.
- */
+/* Copyright (C) 2024 John Törnblom
+
+This program is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation; either version 3, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; see the file COPYING. If not, see
+<http://www.gnu.org/licenses/>.  */
 
 #pragma once
 
-#include <stddef.h>
-
-#include "websrv.h"
+#include <microhttpd.h>
 
 
-int asset_request(const http_request_t *req, const char *url);
+/**
+ * Respond to an asset request.
+ **/
+enum MHD_Result asset_request(struct MHD_Connection *conn,
+			      const char* url);
 
-/* Pages are embedded as gzip. page_size is the unpacked size, or 0 when data
- * is stored as it is. */
-void asset_register(const char *path, const void *data, size_t size,
-                    size_t page_size, const char *mime);
+/**
+ * Register the presence of an asset.
+ **/
+void asset_register(const char* path, const void* data, size_t size,
+                    const char* mime, const char* encoding);

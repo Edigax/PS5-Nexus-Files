@@ -1,93 +1,121 @@
-/*
- * BFpilot - embedded static assets.
- */
+/* Copyright (C) 2024 John Törnblom
+
+This program is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation; either version 3, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; see the file COPYING. If not, see
+<http://www.gnu.org/licenses/>.  */
 
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../third_party/miniz/miniz.h"
+#include <microhttpd.h>
+
 #include "asset.h"
 #include "websrv.h"
 
 
-#define PAGE_404 \
-  "<!doctype html><html><head><title>Not found</title></head>" \
-  "<body>Not found</body></html>"
+/**
+ * File not found (404)
+ **/
+#define PAGE_404                      \
+  "<html>"                            \
+    "<head>"                          \
+      "<title>File not found</title>" \
+    "</head>"                         \
+    "<body>File not found</body>"     \
+  "</html>"
 
 
 typedef struct asset {
   const char   *path;
   const char   *mime;
+  const char   *encoding;
   const void   *data;
   size_t        size;
-  size_t        page_size;
   struct asset *next;
 } asset_t;
 
 
-static asset_t *g_asset_head = NULL;
+static asset_t* g_asset_head = 0;
 
 
-static void
-asset_normalize_path(const char *url, char *path, size_t path_size) {
-  char *ptr = path;
-  char *end = path + path_size - 1;
+static  void
+asset_normalize_path(const char *url, char* path, size_t size) {
+  char* ptr = path;
+  char* limit = path + size - 1;
 
-  if(path_size == 0) return;
-
-  for(size_t i = 0; url && url[i] && ptr < end; i++) {
-    if(url[i] == '/' && url[i + 1] == '/') continue;
-    *ptr++ = url[i];
+  for(size_t i=0; i<strlen(url) && ptr < limit; i++) {
+    if(url[i] == '/' && url[i+1] == '/') {
+      continue;
+    }
+    *ptr = url[i];
+    ptr++;
   }
-  *ptr = 0;
+
+  *ptr = '\0';
 }
 
 
 void
-asset_register(const char *path, const void *data, size_t size,
-               size_t page_size, const char *mime) {
-  asset_t *a = calloc(1, sizeof(*a));
-  if(!a) return;
+asset_register(const char* path, const void* data, size_t size,
+               const char* mime, const char* encoding) {
+  asset_t* a = calloc(1, sizeof(asset_t));
 
   a->path = path;
   a->mime = mime;
+  a->encoding = encoding;
   a->data = data;
   a->size = size;
-  a->page_size = page_size;
   a->next = g_asset_head;
+
   g_asset_head = a;
 }
 
 
-/* A gzip member from scripts/pack_blob.py: 10 header and 8 trailer bytes. */
-static int
-asset_send_unpacked(int fd, const asset_t *a) {
-  char *page = malloc(a->page_size);
-  if(!page) return websrv_send_error_json(fd, 503, "out of memory");
-  size_t n = tinfl_decompress_mem_to_mem(page, a->page_size,
-                                         (const char *)a->data + 10, a->size - 18, 0);
-  int rc = n == a->page_size ? websrv_send(fd, 200, a->mime, page, n)
-                             : websrv_send_error_json(fd, 500, "page is damaged");
-  free(page);
-  return rc;
-}
-
-
-int
-asset_request(const http_request_t *req, const char *url) {
+enum MHD_Result
+asset_request(struct MHD_Connection *conn, const char* url) {
+  unsigned int status = MHD_HTTP_NOT_FOUND;
+  enum MHD_Result ret = MHD_NO;
+  size_t size = strlen(PAGE_404);
+  struct MHD_Response *resp;
+  const void* data = PAGE_404;
+  const char* mime = 0;
+  const char* encoding = 0;
   char path[PATH_MAX];
 
   asset_normalize_path(url, path, sizeof(path));
-
-  for(asset_t *a = g_asset_head; a; a = a->next) {
-    if(strcmp(path, a->path)) continue;
-    if(!a->page_size) return websrv_send(req->fd, 200, a->mime, a->data, a->size);
-    if(!websrv_conn_accepts_gzip()) return asset_send_unpacked(req->fd, a);
-    if(websrv_send_headers(req->fd, 200, a->mime, a->size,
-                           "Vary: Accept-Encoding\r\nContent-Encoding: gzip\r\n") != 0) return -1;
-    return websrv_write_all(req->fd, a->data, a->size);
+  for(asset_t* a=g_asset_head; a!=0; a=a->next) {
+    if(!strcmp(path, a->path)) {
+      data = a->data;
+      size = a->size;
+      mime = a->mime;
+      encoding = a->encoding;
+      status = MHD_HTTP_OK;
+      break;
+    }
   }
 
-  return websrv_send(req->fd, 404, "text/html", PAGE_404, strlen(PAGE_404));
+  if((resp=MHD_create_response_from_buffer(size, (void *)data,
+					   MHD_RESPMEM_PERSISTENT))) {
+    if(mime) {
+      MHD_add_response_header(resp, MHD_HTTP_HEADER_CONTENT_TYPE, mime);
+    }
+    if(encoding) {
+      MHD_add_response_header(resp, MHD_HTTP_HEADER_CONTENT_ENCODING, encoding);
+    }
+    ret = websrv_queue_response(conn, status, resp);
+    MHD_destroy_response(resp);
+  }
+
+  return ret;
 }

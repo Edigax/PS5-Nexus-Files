@@ -1,28 +1,10 @@
-# Build output
 gen/
-build/
-*.o
-*.a
-*.so
 *.elf
-__pycache__/
-*.pyc
-diagnostics/
-output/
-.playwright-cli/
-screenshot.png
-logs/
+web-file-mgr-linux
+*.o
+*.d
+.*
+tools/
+tests/
 
-# Local environment / editor noise
-.env
-.env.*
 .DS_Store
-Thumbs.db
-*.swp
-*~
-
-# Temporary research or extracted payload sources
-.research/
-tmp/
-*.bak
-*.tmp

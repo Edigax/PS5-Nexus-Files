@@ -1,0 +1,17 @@
+{
+  "applicationCategoryType": 65536,
+  "titleId": "NEXF00001",
+  "deeplinkUri": "http://127.0.0.1:5905/",
+  "localizedParameters": {
+    "defaultLanguage": "en-US",
+    "en-US": {
+      "titleName": "PS5 Nexus Files"
+    },
+    "zh-Hans": {
+      "titleName": "PS5 Nexus 文件管理器"
+    },
+    "zh-Hant": {
+      "titleName": "PS5 Nexus 檔案管理員"
+    }
+  }
+}

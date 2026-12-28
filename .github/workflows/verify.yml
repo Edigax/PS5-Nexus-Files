@@ -11,28 +11,43 @@ permissions:
   contents: read
 
 jobs:
-  unit-and-host-checks:
+  verify-host-build-and-assets:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Install build & test tools
+      - name: Install host build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc make python3
+          sudo apt-get install -y --no-install-recommends \
+            gcc make cmake python3 autoconf automake libtool pkg-config \
+            libmicrohttpd-dev git ca-certificates
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Run C memory & packed asset unit tests (UBSan + TSan)
-        run: bash scripts/run_unit_tests.sh
-
-      - name: Run host JS, tile, i18n & feature contract tests
+      - name: Verify Nexus branding, port, and asset contracts
         run: |
-          for test in scripts/*host.mjs; do
-            echo "Running $test..."
-            node "$test"
-          done
+          python3 - <<'EOF'
+          import json
+          param = json.load(open("assets/param.json", encoding="utf-8"))
+          assert param["titleId"] == "NEXF00001", param
+          assert param["deeplinkUri"] == "http://127.0.0.1:5905/", param
+          assert param["localizedParameters"]["en-US"]["titleName"] == "PS5 Nexus Files", param
+
+          makefile = open("Makefile", encoding="utf-8").read()
+          assert "TITLE_ID    := NEXF00001" in makefile
+          assert "BIN        := ps5-nexus-files.elf" in makefile
+
+          main_c = open("src/main.c", encoding="utf-8").read()
+          assert "#define DEFAULT_PORT 5905" in main_c
+          assert '#define PROCESS_NAME "ps5-nexus-files.elf"' in main_c
+
+          for p in ("assets/icon0.png", "assets/main.css", "assets/index.html"):
+              with open(p, "rb") as f:
+                  assert len(f.read()) > 0, p
+          print("All PS5 Nexus Files contracts verified.")
+          EOF
+
+      - name: Build Linux test binary
+        run: make -j"$(nproc)" linux
